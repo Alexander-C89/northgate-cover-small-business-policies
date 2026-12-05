@@ -26,8 +26,8 @@ Use your own pace: commit as you work. Your commit history is part of what we re
 
 - **Cursor (Composer / agent)** — drafted the specification (`prueba/especificacion/SPEC.md`), scaffolding of the .NET solution and Angular app, domain rating/review logic, API controllers/service, EF Core persistence, xUnit tests, and Angular screens (quote, search, policy detail). Also used to iterate on package version mismatches (EF Core 11 vs net9) and to wire CORS/error format.
 - **GitHub Copilot in VS Code** — follow-up improvements: server-side policy filtering/pagination, atomic at-most-once quote issuance, boundary/concurrency API tests, quote-date form tests, Angular API proxy, and action feedback in policy screens.
+- **Questionnaire answers** — authored by the candidate.
 - **Angular CLI (`@angular/cli@19`)** — project scaffold only (not an LLM).
-- **Questionnaire** — not answered with AI (still pending in `cuestionario/respuestas.md`).
 
 ## Specification summary
 
@@ -108,7 +108,7 @@ Open **http://localhost:4200**. The Angular dev server proxies `/api` requests t
 
 ## Observations
 
-- Questionnaire answers are not filled yet.
+- Questionnaire answer content was supplied by the candidate; see the AI-use disclosure above for the clerical transcription caveat.
 - No authentication; actor is fixed.
 - Expired status is derived at read time; status filtering, `totalCount`, and pagination are applied by SQLite before results are materialized.
 - No migrations folder — `EnsureCreated` for simplicity; replace with migrations for real environments.

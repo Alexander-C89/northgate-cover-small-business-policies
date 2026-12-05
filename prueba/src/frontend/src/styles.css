@@ -1,0 +1,92 @@
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=Source+Serif+4:wght@600;700&display=swap');
+
+:root {
+  color-scheme: light;
+  --ink: #1c1915;
+  --muted: #6b655c;
+  --panel: #fffdf8;
+  --line: #d7d2c8;
+  --accent: #1f4d3a;
+  --accent-soft: #e4efe8;
+  --bg0: #f3eee4;
+  --bg1: #e7efe8;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: "IBM Plex Sans", sans-serif;
+  color: var(--ink);
+  background:
+    radial-gradient(circle at top left, rgba(31, 77, 58, 0.12), transparent 40%),
+    linear-gradient(160deg, var(--bg0), var(--bg1));
+  min-height: 100vh;
+}
+
+h1, h2, h3 {
+  font-family: "Source Serif 4", serif;
+  font-weight: 700;
+  margin: 0 0 0.5rem;
+}
+
+.muted { color: var(--muted); }
+
+.card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 1.25rem 1.5rem;
+  box-shadow: 0 10px 30px rgba(40, 35, 25, 0.05);
+}
+
+form {
+  display: grid;
+  gap: 0.75rem;
+  max-width: 480px;
+}
+
+label {
+  display: grid;
+  gap: 0.35rem;
+  font-size: 0.92rem;
+}
+
+input, select, button {
+  font: inherit;
+  padding: 0.55rem 0.7rem;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+}
+
+button {
+  background: var(--accent);
+  color: #f7f3ea;
+  border: none;
+  cursor: pointer;
+  width: fit-content;
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+button.primary {
+  background: #163a2c;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.75rem 0 1rem;
+  font-size: 0.95rem;
+}
+
+th, td {
+  text-align: left;
+  padding: 0.55rem 0.4rem;
+  border-bottom: 1px solid var(--line);
+}
+
+a { color: var(--accent); }

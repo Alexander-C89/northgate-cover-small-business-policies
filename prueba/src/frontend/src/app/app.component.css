@@ -1,0 +1,61 @@
+.shell {
+  min-height: 100vh;
+}
+
+.top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  padding: 1rem 1.5rem;
+  border-bottom: 1px solid #d7d2c8;
+  background: rgba(255, 252, 247, 0.92);
+  position: sticky;
+  top: 0;
+  backdrop-filter: blur(6px);
+}
+
+.brand {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.mark {
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 0.5rem;
+  display: grid;
+  place-items: center;
+  background: #1f4d3a;
+  color: #f4efe6;
+  font-weight: 700;
+}
+
+.tag {
+  font-size: 0.8rem;
+  color: #6b655c;
+}
+
+nav {
+  display: flex;
+  gap: 0.75rem;
+}
+
+nav a {
+  text-decoration: none;
+  color: #1f4d3a;
+  padding: 0.4rem 0.7rem;
+  border-radius: 999px;
+}
+
+nav a.active,
+nav a:hover {
+  background: #e4efe8;
+}
+
+main {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 1.5rem;
+}

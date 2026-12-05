@@ -44,7 +44,9 @@ Main requirements covered: R01–R07, NFR1–NFR2. Assumptions: single actor `ag
 - **Immutable premium movements** as append-only rows; no update/delete endpoints.
 - **Expired policy status computed on read** from term end vs today (no background job).
 - **Angular standalone components + HttpClient**, three screens matching the agent flow.
-- **Consistent `ApiErrorResponse`** via middleware for business and validation failures.
+- **Consistent `ApiErrorResponse`** via middleware and automatic model-state validation for business and validation failures.
+- **Future-dated R03/R04 changes** preserve current insured value, premium and status until the effective date. On detail/search reads, due changes are applied using the server UTC date; future endorsements and cancellations are stored in the append-only history.
+- **No overlapping scheduled changes**: a future endorsement blocks a future cancellation and vice versa. Operations must have an effective date between the policy term start and term end, inclusive.
 
 ## Options discarded
 
@@ -62,6 +64,8 @@ Main requirements covered: R01–R07, NFR1–NFR2. Assumptions: single actor `ag
 - Default Angular app shell/spec still referenced the CLI welcome template → replaced with Northgate shell and a minimal smoke test.
 - Ensured issue is blocked while `PendingReview` and only allowed after approve (review gate had to match SPEC, not “issue always”).
 - Added SQL-side status filtering/count/paging and a concurrent issuance guard after reviewing the acceptance criteria against the implementation.
+- Corrected temporal handling after identifying that the original implementation changed in-force values and status immediately, even for future effective dates. Added term-start validation and deferred due-change application.
+- Unified automatic `[ApiController]` model-state errors with the same `ApiErrorResponse` contract used by middleware and business exceptions.
 
 ## How to run the tests
 
@@ -73,7 +77,7 @@ From a clean checkout:
 dotnet test "prueba/src/backend/Northgate.sln"
 ```
 
-Tests live in `prueba/tests/Northgate.Tests` (referenced by the solution). They cover rating, inclusive term boundaries, leap-day term end, expired-policy pagination, concurrent quote issuance, last-day cancellation, review rules, and the HTTP quote → issue → endorse → cancel flow.
+Tests live in `prueba/tests/Northgate.Tests` (referenced by the solution). They cover rating, inclusive term boundaries, leap-day term end, expired-policy pagination, concurrent quote issuance, last-day cancellation, review rules, HTTP quote → issue → endorse → cancel flow, future endorsements/cancellations, due changes visible in detail/search, effective dates before term start, overlapping scheduled changes, and the common HTTP error contract (400/404/409/500).
 
 ### Frontend
 
@@ -111,5 +115,8 @@ Open **http://localhost:4200**. The Angular dev server proxies `/api` requests t
 - Questionnaire answer content was supplied by the candidate; see the AI-use disclosure above for the clerical transcription caveat.
 - No authentication; actor is fixed.
 - Expired status is derived at read time; status filtering, `totalCount`, and pagination are applied by SQLite before results are materialized.
+- Future-dated endorsements and cancellations are scheduled rather than applied immediately. A hosted worker applies due changes every 5 minutes using the server UTC date; detail and search also apply and persist due changes immediately. A future change is limited to one scheduled operation at a time; overlapping schedules are rejected.
+- Effective dates must be in `[today, TermEndDate]` and not before `TermStartDate`.
+- API validation and business failures use `code`, `message`, and `details`; unexpected exceptions return a generic `INTERNAL_ERROR` response without stack or exception data.
 - No migrations folder — `EnsureCreated` for simplicity; replace with migrations for real environments.
 - With more time: quote list, end-to-end frontend tests, SQL Server, and a richer review workflow (reject/comments).

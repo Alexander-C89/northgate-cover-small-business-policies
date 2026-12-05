@@ -126,14 +126,24 @@ When the rule matches: status = `PendingReview`, `RequiresReview = true`, and th
 
 ### R03 — Endorsement
 
-- Active policy only; effective date ∈ [today, TermEndDate].
+- Active policy only; effective date ∈ [today, TermEndDate] and ≥ TermStartDate.
 - New version, premium recalculated, proportional movement recorded.
-- Cancelled policy → rejected.
+- If effective date is today, insured value and premium change immediately; future dates remain scheduled.
+- Cancelled policy → rejected; an already scheduled future change blocks another future change.
 
 ### R04 — Cancellation
 
-- Active policy; effective date ∈ [today, TermEndDate].
-- Refund movement; status `Cancelled`; further endorsement rejected.
+- Active policy; effective date ∈ [today, TermEndDate] and ≥ TermStartDate.
+- Refund movement; status becomes `Cancelled` immediately only when effective date is today.
+- Future cancellations remain pending and are applied by the due-change worker/detail/search path.
+- An already scheduled future change blocks another future change.
+
+### R03/R04 — Due changes
+
+- `Today` is the server UTC date.
+- A background worker applies due endorsements/cancellations every 5 minutes.
+- Policy detail and search apply due changes before returning and persist the resulting state.
+- Scheduled movements remain append-only history and are immutable.
 
 ### R05 — History
 

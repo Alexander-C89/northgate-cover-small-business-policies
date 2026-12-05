@@ -1,6 +1,8 @@
 using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Northgate.Api.Data;
+using Northgate.Api.Errors;
 using Northgate.Api.Middleware;
 using Northgate.Api.Services;
 using Northgate.Domain;
@@ -15,8 +17,29 @@ builder.Services.AddDbContext<NorthgateDbContext>(options =>
 
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<PolicyService>();
+builder.Services.AddHostedService<PolicyDueChangeHostedService>();
 
 builder.Services.AddControllers()
+    .ConfigureApiBehaviorOptions(options =>
+    {
+        options.InvalidModelStateResponseFactory = context =>
+        {
+            var details = context.ModelState
+                .Where(entry => entry.Value?.Errors.Count > 0)
+                .SelectMany(entry => entry.Value!.Errors.Select(_ =>
+                {
+                    var rawField = entry.Key.Split('.').LastOrDefault()?.TrimStart('$');
+                    var field = string.IsNullOrWhiteSpace(rawField)
+                        ? null
+                        : char.ToLowerInvariant(rawField[0]) + rawField[1..];
+
+                    return new ApiErrorDetail(field, "The field is required or its value is invalid.");
+                }))
+                .ToArray();
+
+            return new BadRequestObjectResult(ApiErrorResponse.Validation(details));
+        };
+    })
     .AddJsonOptions(o =>
     {
         o.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter());

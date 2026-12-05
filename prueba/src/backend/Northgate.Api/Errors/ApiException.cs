@@ -26,4 +26,14 @@ public class ApiException : Exception
 
 public record ApiErrorDetail(string? Field, string Message);
 
-public record ApiErrorResponse(string Code, string Message, IReadOnlyList<ApiErrorDetail> Details);
+public record ApiErrorResponse(string Code, string Message, IReadOnlyList<ApiErrorDetail> Details)
+{
+    public static ApiErrorResponse FromException(ApiException exception) =>
+        new(exception.Code, exception.Message, exception.Details);
+
+    public static ApiErrorResponse Validation(IEnumerable<ApiErrorDetail> details) =>
+        new("VALIDATION_ERROR", "One or more validation errors occurred.", details.ToArray());
+
+    public static ApiErrorResponse Unexpected() =>
+        new("INTERNAL_ERROR", "An unexpected error occurred.", []);
+}

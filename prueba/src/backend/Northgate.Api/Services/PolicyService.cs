@@ -188,11 +188,15 @@ public class PolicyService(
     public async Task<PolicyDetailDto> GetPolicyAsync(Guid id, CancellationToken ct)
     {
         var policy = await db.Policies
-            .AsNoTracking()
             .Include(p => p.Versions)
             .Include(p => p.PremiumMovements)
             .FirstOrDefaultAsync(p => p.Id == id, ct)
             ?? throw ApiException.NotFound("Policy not found.");
+
+        if (ApplyDueChanges(policy, Today))
+        {
+            await db.SaveChangesAsync(ct);
+        }
 
         return MapPolicy(policy, Today);
     }
@@ -207,8 +211,12 @@ public class PolicyService(
 
         pageSize = Math.Clamp(pageSize <= 0 ? 10 : pageSize, 1, 50);
         var today = Today;
+        await ApplyDueChangesAsync(today, ct);
 
-        var query = db.Policies.AsNoTracking().AsQueryable();
+        var query = db.Policies
+            .Include(p => p.Versions)
+            .Include(p => p.PremiumMovements)
+            .AsQueryable();
         if (!string.IsNullOrWhiteSpace(q))
         {
             var term = q.Trim().ToLowerInvariant();
@@ -265,7 +273,9 @@ public class PolicyService(
             .FirstOrDefaultAsync(p => p.Id == policyId, ct)
             ?? throw ApiException.NotFound("Policy not found.");
 
+        ApplyDueChanges(policy, Today);
         EnsureActiveWithinTerm(policy, request.EffectiveDate);
+        EnsureNoScheduledChange(policy, Today);
 
         var newPremium = RatingEngine.CalculateAnnualPremium(policy.BusinessType, request.InsuredValue);
         var movementAmount = RatingEngine.ProportionalAmount(
@@ -304,8 +314,11 @@ public class PolicyService(
             CreatedBy = Actor
         });
 
-        policy.CurrentInsuredValue = RatingEngine.RoundMoney(request.InsuredValue);
-        policy.PremiumInForce = newPremium;
+        if (request.EffectiveDate == Today)
+        {
+            policy.CurrentInsuredValue = RatingEngine.RoundMoney(request.InsuredValue);
+            policy.PremiumInForce = newPremium;
+        }
 
         await db.SaveChangesAsync(ct);
         return MapPolicy(policy, Today);
@@ -324,7 +337,9 @@ public class PolicyService(
             .FirstOrDefaultAsync(p => p.Id == policyId, ct)
             ?? throw ApiException.NotFound("Policy not found.");
 
+        ApplyDueChanges(policy, Today);
         EnsureActiveWithinTerm(policy, request.EffectiveDate);
+        EnsureNoScheduledChange(policy, Today);
 
         var refund = RatingEngine.ProportionalAmount(
             -policy.PremiumInForce,
@@ -346,10 +361,13 @@ public class PolicyService(
             CreatedBy = Actor
         });
 
-        policy.Status = PolicyStatus.Cancelled;
-        policy.CancelledAtUtc = now;
-        policy.CancellationEffectiveDate = request.EffectiveDate;
-        policy.PremiumInForce = 0m;
+        if (request.EffectiveDate == Today)
+        {
+            policy.Status = PolicyStatus.Cancelled;
+            policy.CancelledAtUtc = now;
+            policy.CancellationEffectiveDate = request.EffectiveDate;
+            policy.PremiumInForce = 0m;
+        }
 
         await db.SaveChangesAsync(ct);
         return MapPolicy(policy, Today);
@@ -368,11 +386,78 @@ public class PolicyService(
             throw ApiException.Conflict("POLICY_EXPIRED", "An expired policy cannot be changed.");
         }
 
-        if (effectiveDate < today || effectiveDate > policy.TermEndDate)
+        if (effectiveDate < today || effectiveDate < policy.TermStartDate || effectiveDate > policy.TermEndDate)
         {
             throw ApiException.Validation("Invalid effective date.",
-                new ApiErrorDetail("effectiveDate", "Effective date must be today or later and within the term."));
+                new ApiErrorDetail("effectiveDate", "Effective date must be today or later, within the term, and not before TermStartDate."));
         }
+    }
+
+    private static void EnsureNoScheduledChange(Policy policy, DateOnly today)
+    {
+        var hasFutureChange = policy.PremiumMovements.Any(movement =>
+            movement.EffectiveDate > today && movement.Type is
+                PremiumMovementType.Endorsement or PremiumMovementType.Cancellation);
+
+        if (hasFutureChange)
+        {
+            throw ApiException.Conflict("POLICY_SCHEDULED_CHANGE", "A future policy change is already scheduled; cancel or resolve it before scheduling another change.");
+        }
+    }
+
+    public async Task ApplyDueChangesAsync(DateOnly today, CancellationToken ct)
+    {
+        var policies = await db.Policies
+            .Include(p => p.Versions)
+            .Include(p => p.PremiumMovements)
+            .Where(p => p.Status == PolicyStatus.Active)
+            .ToListAsync(ct);
+
+        var changed = false;
+        foreach (var policy in policies)
+        {
+            changed |= ApplyDueChanges(policy, today);
+        }
+
+        if (changed)
+        {
+            await db.SaveChangesAsync(ct);
+        }
+    }
+
+    private static bool ApplyDueChanges(Policy policy, DateOnly today)
+    {
+        var changed = false;
+        var dueCancellation = policy.PremiumMovements
+            .Where(movement => movement.Type == PremiumMovementType.Cancellation && movement.EffectiveDate <= today)
+            .OrderBy(movement => movement.EffectiveDate)
+            .FirstOrDefault();
+
+        if (dueCancellation is not null && policy.Status != PolicyStatus.Cancelled)
+        {
+            policy.Status = PolicyStatus.Cancelled;
+            policy.CancelledAtUtc = dueCancellation.CreatedAtUtc;
+            policy.CancellationEffectiveDate = dueCancellation.EffectiveDate;
+            policy.PremiumInForce = 0m;
+            changed = true;
+        }
+
+        if (policy.Status == PolicyStatus.Cancelled)
+        {
+            return changed;
+        }
+
+        foreach (var version in policy.Versions
+                     .Where(version => version.Reason == PolicyVersionReason.Endorsement && version.EffectiveDate <= today)
+                     .OrderBy(version => version.EffectiveDate)
+                     .ThenBy(version => version.CreatedAtUtc))
+        {
+            policy.CurrentInsuredValue = version.InsuredValue;
+            policy.PremiumInForce = version.AnnualPremium;
+            changed = true;
+        }
+
+        return changed;
     }
 
     private void EnsureQuoteNotExpired(Quote quote)

@@ -48,12 +48,32 @@ ng test
 
 For end-to-end (e2e) testing, run:
 
+# Northgate Cover Frontend
+
+Angular single-page app for creating quotes and managing policy search, history, endorsements, and cancellations.
+
+## Run locally
+
+Start the API first from `prueba/src/backend/Northgate.Api`:
+
 ```bash
-ng e2e
+dotnet run --launch-profile http
 ```
 
-Angular CLI does not come with an end-to-end testing framework by default. You can choose one that suits your needs.
+Then, from this directory:
 
-## Additional Resources
+```bash
+npm install
+npm start
+```
 
-For more information on using the Angular CLI, including detailed command references, visit the [Angular CLI Overview and Command Reference](https://angular.dev/tools/cli) page.
+Open `http://localhost:4200`. The development server forwards `/api` to the API at `http://localhost:5080` using `proxy.conf.json`.
+
+## Build and tests
+
+```bash
+npm run build
+npm test -- --watch=false --browsers=ChromeHeadless
+```
+
+The unit tests cover the app shell and quote start-date validation. The API remains the source of truth for rating and business rules.

@@ -25,6 +25,7 @@ Use your own pace: commit as you work. Your commit history is part of what we re
 ## AI tools used
 
 - **Cursor (Composer / agent)** — drafted the specification (`prueba/especificacion/SPEC.md`), scaffolding of the .NET solution and Angular app, domain rating/review logic, API controllers/service, EF Core persistence, xUnit tests, and Angular screens (quote, search, policy detail). Also used to iterate on package version mismatches (EF Core 11 vs net9) and to wire CORS/error format.
+- **GitHub Copilot in VS Code** — follow-up improvements: server-side policy filtering/pagination, atomic at-most-once quote issuance, boundary/concurrency API tests, quote-date form tests, Angular API proxy, and action feedback in policy screens.
 - **Angular CLI (`@angular/cli@19`)** — project scaffold only (not an LLM).
 - **Questionnaire** — not answered with AI (still pending in `cuestionario/respuestas.md`).
 
@@ -39,6 +40,7 @@ Main requirements covered: R01–R07, NFR1–NFR2. Assumptions: single actor `ag
 - **SQLite + EF Core** — zero external infrastructure for a public candidate repo; easy wipe/recreate; enough for correctness demos. Would move to SQL Server in a real deployment.
 - **Domain library (`Northgate.Domain`)** for rating, term math, and review rules so they are unit-tested without HTTP.
 - **Single `PolicyService`** orchestration layer for the exercise timebox (clearer than many small services here).
+- **At-most-once quote issuance** — conditional status transition in a transaction plus the unique `Policy.QuoteId` index protects against concurrent requests.
 - **Immutable premium movements** as append-only rows; no update/delete endpoints.
 - **Expired policy status computed on read** from term end vs today (no background job).
 - **Angular standalone components + HttpClient**, three screens matching the agent flow.
@@ -59,6 +61,7 @@ Main requirements covered: R01–R07, NFR1–NFR2. Assumptions: single actor `ag
 - First rating unit-test fixture expected Office/100k = 120.00 and ignored the **150.00 floor** → corrected assertions.
 - Default Angular app shell/spec still referenced the CLI welcome template → replaced with Northgate shell and a minimal smoke test.
 - Ensured issue is blocked while `PendingReview` and only allowed after approve (review gate had to match SPEC, not “issue always”).
+- Added SQL-side status filtering/count/paging and a concurrent issuance guard after reviewing the acceptance criteria against the implementation.
 
 ## How to run the tests
 
@@ -70,7 +73,7 @@ From a clean checkout:
 dotnet test "prueba/src/backend/Northgate.sln"
 ```
 
-Tests live in `prueba/tests/Northgate.Tests` (referenced by the solution). They cover rating, review rules, and an HTTP flow (quote → issue → endorse → cancel, review gate, validation errors).
+Tests live in `prueba/tests/Northgate.Tests` (referenced by the solution). They cover rating, inclusive term boundaries, leap-day term end, expired-policy pagination, concurrent quote issuance, last-day cancellation, review rules, and the HTTP quote → issue → endorse → cancel flow.
 
 ### Frontend
 
@@ -80,7 +83,7 @@ npm install
 npm test -- --watch=false --browsers=ChromeHeadless
 ```
 
-(Currently a shell smoke test; business logic is covered on the API.)
+Frontend tests cover the application shell and quote start-date validation boundaries.
 
 ### Run backend and frontend together
 
@@ -101,12 +104,12 @@ npm install
 npm start
 ```
 
-Open **http://localhost:4200**. Use **New quote** then **Policies**.
+Open **http://localhost:4200**. The Angular dev server proxies `/api` requests to **http://localhost:5080**. Use **New quote** then **Policies**.
 
 ## Observations
 
 - Questionnaire answers are not filled yet.
 - No authentication; actor is fixed.
-- Search loads then filters Expired in memory (fine at demo scale).
+- Expired status is derived at read time; status filtering, `totalCount`, and pagination are applied by SQLite before results are materialized.
 - No migrations folder — `EnsureCreated` for simplicity; replace with migrations for real environments.
-- With more time: quote list, stronger frontend tests, SQL Server, idempotent issue, and richer review workflow (reject/comments).
+- With more time: quote list, end-to-end frontend tests, SQL Server, and a richer review workflow (reject/comments).

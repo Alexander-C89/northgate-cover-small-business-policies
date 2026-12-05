@@ -106,6 +106,7 @@ public class PolicyService(
 
     public async Task<PolicyDetailDto> IssueAsync(Guid quoteId, CancellationToken ct)
     {
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var quote = await db.Quotes.FirstOrDefaultAsync(q => q.Id == quoteId, ct)
             ?? throw ApiException.NotFound("Quote not found.");
 
@@ -126,10 +127,22 @@ public class PolicyService(
             throw ApiException.Conflict("QUOTE_NOT_ISSUABLE", $"Quote status {quote.Status} cannot be issued.");
         }
 
+        var policyId = Guid.NewGuid();
+        var claimed = await db.Quotes
+            .Where(q => q.Id == quoteId && q.Status == quote.Status && q.IssuedPolicyId == null)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(q => q.Status, QuoteStatus.Issued)
+                .SetProperty(q => q.IssuedPolicyId, policyId), ct);
+
+        if (claimed != 1)
+        {
+            throw ApiException.Conflict("QUOTE_ALREADY_ISSUED", "This quote has already been issued.");
+        }
+
         var now = UtcNow;
         var policy = new Policy
         {
-            Id = Guid.NewGuid(),
+            Id = policyId,
             PolicyNumber = await NextNumberAsync("POL", ct),
             QuoteId = quote.Id,
             BusinessName = quote.BusinessName,
@@ -166,11 +179,9 @@ public class PolicyService(
             CreatedBy = Actor
         });
 
-        quote.Status = QuoteStatus.Issued;
-        quote.IssuedPolicyId = policy.Id;
-
         db.Policies.Add(policy);
         await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
         return MapPolicy(policy, Today);
     }
 
@@ -206,22 +217,31 @@ public class PolicyService(
                 p.BusinessName.ToLower().Contains(term));
         }
 
-        var items = await query.OrderByDescending(p => p.PolicyNumber).ToListAsync(ct);
-        var mapped = items
-            .Select(p => new PolicySummaryDto(
-                p.Id,
-                p.PolicyNumber,
-                p.BusinessName,
-                p.BusinessType,
-                p.DisplayStatus(today),
-                p.PremiumInForce,
-                p.TermStartDate,
-                p.TermEndDate))
-            .Where(p => status is null || p.Status == status)
-            .ToList();
+        query = status switch
+        {
+            PolicyDisplayStatus.Active => query.Where(p =>
+                p.Status == PolicyStatus.Active && p.TermEndDate >= today),
+            PolicyDisplayStatus.Cancelled => query.Where(p => p.Status == PolicyStatus.Cancelled),
+            PolicyDisplayStatus.Expired => query.Where(p =>
+                p.Status == PolicyStatus.Active && p.TermEndDate < today),
+            _ => query
+        };
 
-        var total = mapped.Count;
-        var pageItems = mapped.Skip((page - 1) * pageSize).Take(pageSize).ToList();
+        var total = await query.CountAsync(ct);
+        var items = await query
+            .OrderByDescending(p => p.PolicyNumber)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .ToListAsync(ct);
+        var pageItems = items.Select(p => new PolicySummaryDto(
+            p.Id,
+            p.PolicyNumber,
+            p.BusinessName,
+            p.BusinessType,
+            p.DisplayStatus(today),
+            p.PremiumInForce,
+            p.TermStartDate,
+            p.TermEndDate)).ToList();
         return new PagedResult<PolicySummaryDto>(pageItems, page, pageSize, total);
     }
 
@@ -257,10 +277,11 @@ public class PolicyService(
         var now = UtcNow;
         var nextVersion = policy.Versions.Max(v => v.VersionNumber) + 1;
 
-        policy.Versions.Add(new PolicyVersion
+        db.PolicyVersions.Add(new PolicyVersion
         {
             Id = Guid.NewGuid(),
             PolicyId = policy.Id,
+            Policy = policy,
             VersionNumber = nextVersion,
             EffectiveDate = request.EffectiveDate,
             InsuredValue = RatingEngine.RoundMoney(request.InsuredValue),
@@ -270,10 +291,11 @@ public class PolicyService(
             CreatedBy = Actor
         });
 
-        policy.PremiumMovements.Add(new PremiumMovement
+        db.PremiumMovements.Add(new PremiumMovement
         {
             Id = Guid.NewGuid(),
             PolicyId = policy.Id,
+            Policy = policy,
             Type = PremiumMovementType.Endorsement,
             EffectiveDate = request.EffectiveDate,
             Amount = movementAmount,
@@ -311,10 +333,11 @@ public class PolicyService(
             request.EffectiveDate);
 
         var now = UtcNow;
-        policy.PremiumMovements.Add(new PremiumMovement
+        db.PremiumMovements.Add(new PremiumMovement
         {
             Id = Guid.NewGuid(),
             PolicyId = policy.Id,
+            Policy = policy,
             Type = PremiumMovementType.Cancellation,
             EffectiveDate = request.EffectiveDate,
             Amount = refund,

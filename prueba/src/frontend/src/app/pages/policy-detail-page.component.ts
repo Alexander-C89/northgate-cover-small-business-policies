@@ -23,6 +23,14 @@ import { ApiError, PolicyDetail } from '../core/models';
         </p>
 
         <app-error-banner [error]="error" />
+        @if (successMessage) {
+          <div class="success" role="status" aria-live="polite">
+            <strong>{{ successMessage }}</strong>
+            @if (successMovementAmount !== null) {
+              <span>{{ successMovementLabel }}: {{ successMovementAmount | currency:'EUR':'symbol':'1.2-2' }}</span>
+            }
+          </div>
+        }
 
         <h2>Versions</h2>
         <table>
@@ -95,6 +103,7 @@ import { ApiError, PolicyDetail } from '../core/models';
     .actions { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); margin-top: 1.5rem; }
     .subcard { background: #f7f4ef; padding: 1rem; border-radius: 8px; }
     .danger { background: #8b1e1e; color: #fff; }
+    .success { display: grid; gap: 0.25rem; margin: 1rem 0; padding: 0.75rem 1rem; background: #e4efe8; border-left: 3px solid #1f4d3a; }
   `]
 })
 export class PolicyDetailPageComponent implements OnInit {
@@ -105,6 +114,9 @@ export class PolicyDetailPageComponent implements OnInit {
   policy: PolicyDetail | null = null;
   error: ApiError | null = null;
   busy = false;
+  successMessage: string | null = null;
+  successMovementLabel = '';
+  successMovementAmount: number | null = null;
 
   endorseForm = this.fb.nonNullable.group({
     insuredValue: [150000, [Validators.required, Validators.min(10000)]],
@@ -130,9 +142,14 @@ export class PolicyDetailPageComponent implements OnInit {
     }
     this.busy = true;
     this.error = null;
+    this.clearSuccess();
     this.api.endorse(this.policy.id, this.endorseForm.getRawValue()).subscribe({
       next: (p) => {
         this.policy = p;
+        const movement = [...p.premiumMovements].reverse().find((item) => item.type === 'Endorsement');
+        this.successMessage = 'Endorsement applied.';
+        this.successMovementLabel = 'Premium adjustment';
+        this.successMovementAmount = movement?.amount ?? null;
         this.busy = false;
       },
       error: (e: ApiError) => {
@@ -146,11 +163,19 @@ export class PolicyDetailPageComponent implements OnInit {
     if (!this.policy || this.cancelForm.invalid) {
       return;
     }
+    if (!globalThis.confirm(`Cancel policy ${this.policy.policyNumber}? A prorated refund will be recorded.`)) {
+      return;
+    }
     this.busy = true;
     this.error = null;
+    this.clearSuccess();
     this.api.cancel(this.policy.id, this.cancelForm.getRawValue()).subscribe({
       next: (p) => {
         this.policy = p;
+        const movement = [...p.premiumMovements].reverse().find((item) => item.type === 'Cancellation');
+        this.successMessage = 'Policy cancelled.';
+        this.successMovementLabel = 'Refund recorded';
+        this.successMovementAmount = movement?.amount ?? null;
         this.busy = false;
       },
       error: (e: ApiError) => {
@@ -169,5 +194,10 @@ export class PolicyDetailPageComponent implements OnInit {
 
   private todayIso(): string {
     return new Date().toISOString().slice(0, 10);
+  }
+
+  private clearSuccess(): void {
+    this.successMessage = null;
+    this.successMovementAmount = null;
   }
 }

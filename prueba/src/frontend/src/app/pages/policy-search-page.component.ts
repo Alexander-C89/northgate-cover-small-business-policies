@@ -21,10 +21,13 @@ import { ApiError, PolicyDisplayStatus, PolicySummary } from '../core/models';
           <option value="Cancelled">Cancelled</option>
           <option value="Expired">Expired</option>
         </select>
-        <button type="button" (click)="search(1)">Search</button>
+        <button type="button" (click)="search(1)" [disabled]="loading">Search</button>
       </div>
 
       <app-error-banner [error]="error" />
+      @if (loading) {
+        <p class="muted" role="status" aria-live="polite">Searching policies…</p>
+      }
 
       <table>
         <thead>
@@ -49,14 +52,14 @@ import { ApiError, PolicyDisplayStatus, PolicySummary } from '../core/models';
         </tbody>
       </table>
 
-      @if (!items.length && !error) {
+      @if (!loading && !items.length && !error) {
         <p class="muted">No policies found.</p>
       }
 
       <div class="pager">
-        <button type="button" (click)="search(page - 1)" [disabled]="page <= 1">Previous</button>
+        <button type="button" (click)="search(page - 1)" [disabled]="page <= 1 || loading">Previous</button>
         <span>Page {{ page }} / {{ totalPages }} ({{ totalCount }} total)</span>
-        <button type="button" (click)="search(page + 1)" [disabled]="page >= totalPages">Next</button>
+        <button type="button" (click)="search(page + 1)" [disabled]="page >= totalPages || loading">Next</button>
       </div>
     </section>
   `,
@@ -75,6 +78,7 @@ export class PolicySearchPageComponent implements OnInit {
   page = 1;
   pageSize = 10;
   totalCount = 0;
+  loading = false;
   error: ApiError | null = null;
 
   get totalPages(): number {
@@ -90,13 +94,18 @@ export class PolicySearchPageComponent implements OnInit {
       return;
     }
     this.error = null;
+    this.loading = true;
     this.api.searchPolicies(this.q, this.status, page, this.pageSize).subscribe({
       next: (res) => {
         this.items = res.items;
         this.page = res.page;
         this.totalCount = res.totalCount;
+        this.loading = false;
       },
-      error: (e: ApiError) => (this.error = e)
+      error: (e: ApiError) => {
+        this.error = e;
+        this.loading = false;
+      }
     });
   }
 }

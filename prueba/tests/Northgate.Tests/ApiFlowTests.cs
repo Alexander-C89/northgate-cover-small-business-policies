@@ -28,10 +28,10 @@ public class ApiFlowTests : IClassFixture<WebApplicationFactory<Program>>
         {
             builder.ConfigureServices(services =>
             {
+                var connectionString = $"Data Source=test-{Guid.NewGuid():N}.db";
                 services.RemoveAll(typeof(DbContextOptions<NorthgateDbContext>));
                 services.RemoveAll(typeof(NorthgateDbContext));
-                services.AddDbContext<NorthgateDbContext>(o =>
-                    o.UseSqlite($"Data Source=test-{Guid.NewGuid():N}.db"));
+                services.AddDbContext<NorthgateDbContext>(o => o.UseSqlite(connectionString));
                 services.RemoveAll(typeof(TimeProvider));
                 services.AddSingleton<TimeProvider>(new FixedTimeProvider(new DateTimeOffset(2026, 4, 4, 12, 0, 0, TimeSpan.Zero)));
             });
@@ -108,6 +108,56 @@ public class ApiFlowTests : IClassFixture<WebApplicationFactory<Program>>
     }
 
     [Fact]
+    public async Task Concurrent_issue_requests_create_only_one_policy()
+    {
+        var client = _factory.CreateClient();
+        var create = await client.PostAsJsonAsync("/api/quotes", new CreateQuoteRequest(
+            "Concurrent Shop", BusinessType.Office, 200_000m, new DateOnly(2026, 4, 10)), _json);
+        var quote = await create.Content.ReadFromJsonAsync<QuoteDto>(_json);
+        Assert.NotNull(quote);
+
+        var attempts = await Task.WhenAll(
+            client.PostAsync($"/api/quotes/{quote.Id}/issue", null),
+            client.PostAsync($"/api/quotes/{quote.Id}/issue", null));
+
+        Assert.Equal(1, attempts.Count(response => response.StatusCode == HttpStatusCode.OK));
+        Assert.Equal(1, attempts.Count(response => response.StatusCode == HttpStatusCode.Conflict));
+        var conflict = attempts.Single(response => response.StatusCode == HttpStatusCode.Conflict);
+        var error = await conflict.Content.ReadFromJsonAsync<ApiErrorResponse>(_json);
+        Assert.Equal("QUOTE_ALREADY_ISSUED", error!.Code);
+
+        var search = await client.GetAsync("/api/policies?q=Concurrent%20Shop&pageSize=10");
+        var result = await search.Content.ReadFromJsonAsync<PagedResult<PolicySummaryDto>>(_json);
+        Assert.NotNull(result);
+        Assert.Equal(1, result.TotalCount);
+    }
+
+    [Fact]
+    public async Task Cancellation_on_last_term_day_refunds_one_day()
+    {
+        var client = _factory.CreateClient();
+        var create = await client.PostAsJsonAsync("/api/quotes", new CreateQuoteRequest(
+            "Last Day Business", BusinessType.Office, 200_000m, new DateOnly(2026, 4, 10)), _json);
+        var quote = await create.Content.ReadFromJsonAsync<QuoteDto>(_json);
+        Assert.NotNull(quote);
+
+        var issue = await client.PostAsync($"/api/quotes/{quote.Id}/issue", null);
+        Assert.Equal(HttpStatusCode.OK, issue.StatusCode);
+        var policy = await issue.Content.ReadFromJsonAsync<PolicyDetailDto>(_json);
+        Assert.NotNull(policy);
+
+        var cancel = await client.PostAsJsonAsync($"/api/policies/{policy.Id}/cancellations",
+            new CreateCancellationRequest(new DateOnly(2027, 4, 9), "Last day cancellation"), _json);
+
+        Assert.Equal(HttpStatusCode.OK, cancel.StatusCode);
+        var cancelled = await cancel.Content.ReadFromJsonAsync<PolicyDetailDto>(_json);
+        Assert.NotNull(cancelled);
+        Assert.Equal(PolicyDisplayStatus.Cancelled, cancelled.Status);
+        Assert.Equal(-0.66m, Assert.Single(cancelled.PremiumMovements,
+            movement => movement.Type == PremiumMovementType.Cancellation).Amount);
+    }
+
+    [Fact]
     public async Task Invalid_start_date_returns_validation_error()
     {
         var client = _factory.CreateClient();
@@ -118,8 +168,45 @@ public class ApiFlowTests : IClassFixture<WebApplicationFactory<Program>>
         Assert.Equal("VALIDATION_ERROR", error!.Code);
     }
 
+    [Fact]
+    public async Task Expired_policy_search_filters_before_paging_and_reports_total()
+    {
+        var client = _factory.CreateClient();
+        for (var index = 1; index <= 12; index++)
+        {
+            var create = await client.PostAsJsonAsync("/api/quotes", new CreateQuoteRequest(
+                $"Business {index:D2}", BusinessType.Office, 200_000m, new DateOnly(2026, 4, 10)), _json);
+            Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+            var quote = await create.Content.ReadFromJsonAsync<QuoteDto>(_json);
+            Assert.NotNull(quote);
+
+            var issue = await client.PostAsync($"/api/quotes/{quote.Id}/issue", null);
+            Assert.Equal(HttpStatusCode.OK, issue.StatusCode);
+        }
+
+        var clock = Assert.IsType<FixedTimeProvider>(_factory.Services.GetRequiredService<TimeProvider>());
+        clock.SetUtcNow(new DateTimeOffset(2027, 4, 10, 12, 0, 0, TimeSpan.Zero));
+
+        var firstPageResponse = await client.GetAsync("/api/policies?status=Expired&page=1&pageSize=10");
+        var firstPage = await firstPageResponse.Content.ReadFromJsonAsync<PagedResult<PolicySummaryDto>>(_json);
+        Assert.NotNull(firstPage);
+        Assert.Equal(12, firstPage.TotalCount);
+        Assert.Equal(10, firstPage.Items.Count);
+        Assert.All(firstPage.Items, item => Assert.Equal(PolicyDisplayStatus.Expired, item.Status));
+
+        var secondPageResponse = await client.GetAsync("/api/policies?status=Expired&page=2&pageSize=10");
+        var secondPage = await secondPageResponse.Content.ReadFromJsonAsync<PagedResult<PolicySummaryDto>>(_json);
+        Assert.NotNull(secondPage);
+        Assert.Equal(12, secondPage.TotalCount);
+        Assert.Equal(2, secondPage.Items.Count);
+    }
+
     private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
     {
-        public override DateTimeOffset GetUtcNow() => utcNow;
+        private DateTimeOffset _utcNow = utcNow;
+
+        public override DateTimeOffset GetUtcNow() => _utcNow;
+
+        public void SetUtcNow(DateTimeOffset utcNow) => _utcNow = utcNow;
     }
 }

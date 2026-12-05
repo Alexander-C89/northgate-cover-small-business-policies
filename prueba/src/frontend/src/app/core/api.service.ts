@@ -15,7 +15,7 @@ import {
 @Injectable({ providedIn: 'root' })
 export class ApiService {
   private readonly http = inject(HttpClient);
-  private readonly base = 'http://localhost:5080/api';
+  private readonly base = '/api';
 
   createQuote(body: {
     businessName: string;
